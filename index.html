@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Minecraft Clone</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { overflow: hidden; background: #000; font-family: monospace; }
+        #game-container { width: 100vw; height: 100vh; }
+        
+        /* Crosshair */
+        #crosshair {
+            position: fixed; top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            width: 20px; height: 20px; pointer-events: none; z-index: 100;
+        }
+        #crosshair::before, #crosshair::after {
+            content: ''; position: absolute; background: white;
+        }
+        #crosshair::before { width: 2px; height: 20px; left: 9px; top: 0; }
+        #crosshair::after { width: 20px; height: 2px; top: 9px; left: 0; }
+
+        /* UI Overlay */
+        #ui-overlay {
+            position: fixed; top: 0; left: 0;
+            width: 100%; height: 100%; pointer-events: none; z-index: 100;
+        }
+
+        /* Hotbar */
+        #hotbar {
+            position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 4px; background: rgba(0,0,0,0.5); padding: 6px; border-radius: 4px;
+        }
+        .hotbar-slot {
+            width: 44px; height: 44px; background: rgba(80,80,80,0.6);
+            border: 2px solid rgba(0,0,0,0.4); border-radius: 4px;
+            display: flex; justify-content: center; align-items: center;
+            font-size: 22px; cursor: pointer; position: relative;
+        }
+        .hotbar-slot.selected { border-color: #fff; background: rgba(160,160,160,0.8); }
+        .slot-number { position: absolute; top: 2px; left: 4px; font-size: 10px; color: #fff; }
+
+        /* Coords */
+        #coords {
+            position: fixed; bottom: 80px; right: 20px;
+            background: rgba(0,0,0,0.5); padding: 8px 12px; color: #fff; font-size: 12px; border-radius: 4px;
+        }
+
+        /* Hearts */
+        #health {
+            position: fixed; top: 20px; left: 20px; display: flex; gap: 4px;
+        }
+        .heart {
+            width: 20px; height: 20px; background: #f00; clip-path: polygon(50% 0%,100% 35%,82% 100%,50% 75%,18% 100%,0% 35%);
+        }
+        .heart.empty { background: #333; }
+
+        /* Start Screen */
+        #start-screen {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(180deg, #87CEEB 0%, #228B22 100%);
+            display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 200;
+        }
+        #start-screen h1 {
+            font-size: 70px; color: #4a4a4a; text-shadow: 4px 4px 0 #2d2d2d, 6px 6px 0 #8B4513;
+            margin-bottom: 30px;
+        }
+        #start-button {
+            background: linear-gradient(to bottom, #7cfc00, #32cd32);
+            border: 4px solid #228B22; padding: 18px 60px;
+            font-size: 24px; font-weight: bold; color: #1a1a1a;
+            border-radius: 8px; cursor: pointer;
+        }
+        #start-button:hover { transform: scale(1.1); box-shadow: 0 0 30px rgba(124,252,0,0.6); }
+
+        /* Loading */
+        #loading-screen {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: #1a1a1a; display: flex; flex-direction: column;
+            justify-content: center; align-items: center; z-index: 300;
+        }
+        .loader { font-size: 50px; animation: bounce 1s ease infinite; }
+        @keyframes bounce { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-20px)} }
+        #loading-text { color: #fff; margin-top: 20px; }
+
+        /* Controls */
+        #controls {
+            position: fixed; top: 20px; right: 20px;
+            background: rgba(0,0,0,0.5); padding: 12px; color: #fff;
+            font-size: 11px; line-height: 1.8; border-radius: 6px;
+        }
+    </style>
+</head>
+<body>
+    <div id="loading-screen">
+        <div class="loader">⛏️</div>
+        <p id="loading-text">Carregando...</p>
+    </div>
+
+    <div id="start-screen">
+        <h1>MINECRAFT</h1>
+        <button id="start-button">JOGAR</button>
+    </div>
+
+    <div id="crosshair"></div>
+
+    <div id="ui-overlay">
+        <div id="health"></div>
+        <div id="controls">
+            <b>CONTROLES:</b><br>
+            WASD - Mover<br>
+            ESPAÇO - Pular<br>
+            MOUSE - Olhar<br>
+            E - Quebrar<br>
+            Q - Colocar<br>
+            1-9 - Items<br>
+            ESC - Pausar
+        </div>
+        <div id="hotbar"></div>
+        <div id="coords">X: 0 Y: 64 Z: 0</div>
+    </div>
+
+    <div id="game-container"></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // ============================================
+        // MINECRAFT CLONE - CÓDIGO COMPLETO
+        // ============================================
+        
+        let scene, camera, renderer;
+        let worldChunks = {};
+        let player, playerBody;
+        let selectedSlot = 0;
+        let isPlaying = false;
+        
+        const CHUNK_SIZE = 16;
+        const WORLD_SIZE = 3;
+        
+        const BLOCKS = { AIR:0, GRASS:1, DIRT:2, STONE:3, WOOD:4, LEAVES:5, SAND:6, WATER:7, COBBLE:8 };
+        const BLOCK_COLOR = {
+            [BLOCKS.GRASS]: 0x7cfc00, [BLOCKS.DIRT]: 0x8B4513, [BLOCKS.STONE]: 0x808080,
+            [BLOCKS.WOOD]: 0xA0522D, [BLOCKS.LEAVES]: 0x228B22, [BLOCKS.SAND]: 0xF4D03F,
+            [BLOCKS.WATER]: 0x4169E1, [BLOCKS.COBBLE]: 0x4a4a4a
+        };
+        
+        const ITEM_ICONS = ['🧱','🪨','🪵','🌿','🟫','🧪','🔥','❄️','💎'];
+        
+        const playerState = { velocity: new THREE.Vector3(), onGround: false, health: 20 };
+        const keys = { forward:false, backward:false, left:false, right:false, jump:false };
+        
+        const playerConfig = { height: 1.7, speed: 5, jumpForce: 7, gravity: 18, sensitivity: 0.002 };
+
+        // Inicializar
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87CEEB);
+            scene.fog = new THREE.Fog(0x87CEEB, 40, 120);
+            
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 70, 0);
+            
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            document.getElementById('game-container').appendChild(renderer.domElement);
+            
+            // Luz
+            const ambient = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambient);
+            const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+            sun.position.set(50, 100, 50);
+            sun.castShadow = true;
+            scene.add(sun);
+            
+            // Criar mundo
+            createWorld();
+            
+            // Criar jogador
+            createPlayer();
+            
+            // UI
+            createHotbar();
+            createHearts();
+            
+            // Eventos
+            setupEvents();
+            
+            // Esconder loading
+            document.getElementById('loading-screen').style.display = 'none';
+            
+            // Loop
+            animate();
+        }
+
+        function createWorld() {
+            const geometry = new THREE.BoxGeometry(1, 1, 1);
+            
+            for (let cx = -WORLD_SIZE; cx <= WORLD_SIZE; cx++) {
+                for (let cz = -WORLD_SIZE; cz <= WORLD_SIZE; cz++) {
+                    for (let x = 0; x < CHUNK_SIZE; x++) {
+                        for (let z = 0; z < CHUNK_SIZE; z++) {
+                            const worldX = cx * CHUNK_SIZE + x;
+                            const worldZ = cz * CHUNK_SIZE + z;
+                            
+                            // Gerar altura
+                            const height = Math.floor(getNoise(worldX * 0.02, worldZ * 0.02) * 15) + 10;
+                            
+                            // Blocos
+                            for (let y = 0; y <= height; y++) {
+                                let blockType;
+                                if (y === height) blockType = BLOCKS.GRASS;
+                                else if (y > height - 4) blockType = BLOCKS.DIRT;
+                                else blockType = BLOCKS.STONE;
+                                
+                                // Adicionar-bloco
+                                const mesh = new THREE.Mesh(
+                                    geometry,
+                                    new THREE.MeshLambertMaterial({ color: BLOCK_COLOR[blockType] })
+                                );
+                                mesh.position.set(worldX, y, worldZ);
+                                mesh.castShadow = true;
+                                mesh.receiveShadow = true;
+                                mesh.userData = { type: blockType, isBlock: true };
+                                scene.add(mesh);
+                            }
+                            
+                            // Água
+                            if (height < 5) {
+                                for (let y = 0; y <= 4; y++) {
+                                    const water = new THREE.Mesh(
+                                        geometry,
+                                        new THREE.MeshLambertMaterial({ color: BLOCK_COLOR[BLOCKS.WATER], transparent: true, opacity: 0.6 })
+                                    );
+                                    water.position.set(worldX, y, worldZ);
+                                    water.userData = { type: BLOCKS.WATER, isBlock: true };
+                                    scene.add(water);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        function getNoise(x, z) {
+            return (Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
+        }
+
+        function createPlayer() {
+            player = new THREE.Group();
+            
+            // Corpo
+            const body = new THREE.Mesh(
+                new THREE.BoxGeometry(0.6, playerConfig.height, 0.6),
+                new THREE.MeshLambertMaterial({ color: 0x00ff00 })
+            );
+            body.position.y = playerConfig.height / 2;
+            player.add(body);
+            
+            // Cabeça
+            const head = new THREE.Mesh(
+                new THREE.BoxGeometry(0.5, 0.5, 0.5),
+                new THREE.MeshLambertMaterial({ color: 0xffcc99 })
+            );
+            head.position.y = playerConfig.height + 0.25;
+            player.add(head);
+            
+            player.position.set(0, 20, 0);
+            scene.add(player);
+        }
+
+        function createHotbar() {
+            const hotbar = document.getElementById('hotbar');
+            ITEM_ICONS.forEach((icon, i) => {
+                const slot = document.createElement('div');
+                slot.className = 'hotbar-slot' + (i === 0 ? ' selected' : '');
+                slot.innerHTML = `<span class="slot-number">${i+1}</span><span>${icon}</span>`;
+                slot.onclick = () => selectSlot(i);
+                hotbar.appendChild(slot);
+            });
+        }
+
+        function createHearts() {
+            const health = document.getElementById('health');
+            for (let i = 0; i < 10; i++) {
+                const heart = document.createElement('div');
+                heart.className = 'heart';
+                health.appendChild(heart);
+            }
+        }
+
+        function selectSlot(index) {
+            selectedSlot = index;
+            document.querySelectorAll('.hotbar-slot').forEach((s, i) => {
+                s.classList.toggle('selected', i === index);
+            });
+        }
+
+        function setupEvents() {
+            // Mouse
+            document.addEventListener('click', (e) => {
+                if (!isPlaying || isPaused) return;
+                if (e.button === 0) breakBlock();
+                if (e.button === 2) placeBlock();
+            });
+            
+            document.addEventListener('contextmenu', e => e.preventDefault());
+            
+            // Pointer lock
+            renderer.domElement.addEventListener('click', () => {
+                if (isPlaying && !isPaused) renderer.domElement.requestPointerLock();
+            });
+            
+            document.addEventListener('mousemove', (e) => {
+                if (document.pointerLockElement === renderer.domElement && isPlaying && !isPaused) {
+                    camera.rotation.y -= e.movementX * playerConfig.sensitivity;
+                    camera.rotation.x -= e.movementY * playerConfig.sensitivity;
+                    camera.rotation.x = Math.max(-Math.PI/2, Math.min(Math.PI/2, camera.rotation.x));
+                }
+            });
+            
+            // Teclado
+            document.addEventListener('keydown', (e) => {
+                if (!isPlaying) return;
+                switch(e.code) {
+                    case 'KeyW': keys.forward = true; break;
+                    case 'KeyS': keys.backward = true; break;
+                    case 'KeyA': keys.left = true; break;
+                    case 'KeyD': keys.right = true; break;
+                    case 'Space': keys.jump = true; break;
+                    case 'Digit1': selectSlot(0); break;
+                    case 'Digit2': selectSlot(1); break;
+                    case 'Digit3': selectSlot(2); break;
+                    case 'Digit4': selectSlot(3); break;
+                    case 'Digit5': selectSlot(4); break;
+                    case 'Digit6': selectSlot(5); break;
+                    case 'Digit7': selectSlot(6); break;
+                    case 'Digit8': selectSlot(7); break;
+                    case 'Digit9': selectSlot(8); break;
+                }
+            });
+            
+            document.addEventListener('keyup', (e) => {
+                switch(e.code) {
+                    case 'KeyW': keys.forward = false; break;
+                    case 'KeyS': keys.backward = false; break;
+                    case 'KeyA': keys.left = false; break;
+                    case 'KeyD': keys.right = false; break;
+                    case 'Space': keys.jump = false; break;
+                }
+            });
+            
+            // Resize
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+            
+            // Botão iniciar
+            document.getElementById('start-button').onclick = startGame;
+        }
+
+        function startGame() {
+            document.getElementById('start-screen').style.display = 'none';
+            isPlaying = true;
+            renderer.domElement.requestPointerLock();
+        }
+
+        function breakBlock() {
+            const raycaster = new THREE.Raycaster();
+            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+            
+            const intersects = raycaster.intersectObjects(scene.children);
+            
+            if (intersects.length > 0 && intersects
